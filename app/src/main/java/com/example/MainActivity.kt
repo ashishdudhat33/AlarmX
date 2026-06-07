@@ -25,6 +25,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.LoginScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SplashScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.AlarmViewModel
 
@@ -46,14 +47,24 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
 
-                // Direct open alarm list dashboard immediately, bypassing login screen
-                val startRoute = "dashboard"
+                // Start with the beautiful splash screen, then navigate to dashboard
+                val startRoute = "splash"
 
                 NavHost(
                     navController = navController,
                     startDestination = startRoute,
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    composable("splash") {
+                        SplashScreen(
+                            onSplashFinished = {
+                                navController.navigate("dashboard") {
+                                    popUpTo("splash") { inclusive = true }
+                                }
+                            }
+                        )
+                    }
+
                     composable("login") {
                         LoginScreen(
                             viewModel = viewModel,

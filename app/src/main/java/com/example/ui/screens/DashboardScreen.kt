@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -47,8 +52,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import kotlinx.coroutines.launch
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
 
 enum class Tab {
     Alarms,
@@ -87,8 +97,11 @@ fun DashboardScreen(
         }
     }
 
-    // Tab state selection
-    var currentTab by remember { mutableStateOf(Tab.Alarms) }
+    // Tab state selection via swipe pager
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { Tab.values().size })
+    val currentTab = remember(pagerState.currentPage) { Tab.values()[pagerState.currentPage] }
+    var showSettingsMenu by remember { mutableStateOf(false) }
     var isAddCityOpen by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var editingNoteTarget by remember { mutableStateOf<com.example.data.database.NoteEntity?>(null) }
@@ -185,17 +198,87 @@ fun DashboardScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = onNavigateToSettings,
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .testTag("settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
-                            contentDescription = "Open Settings",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    val context = LocalContext.current
+                    Box(modifier = Modifier.padding(end = 8.dp)) {
+                        IconButton(
+                            onClick = { showSettingsMenu = true },
+                            modifier = Modifier.testTag("settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Settings,
+                                contentDescription = "Settings Menu Options",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showSettingsMenu,
+                            onDismissRequest = { showSettingsMenu = false },
+                            modifier = Modifier
+                                .background(MaterialTheme.colorScheme.surface)
+                                .testTag("settings_dropdown_menu")
+                        ) {
+                            DropdownMenuItem(
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                text = {
+                                    Column {
+                                        Text("App Settings", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Text("Themes, presets & mode", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                                    }
+                                },
+                                onClick = {
+                                    showSettingsMenu = false
+                                    onNavigateToSettings()
+                                },
+                                modifier = Modifier.testTag("app_settings_option")
+                            )
+
+                            if (currentTab == Tab.Alarms) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.NotificationsActive,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary
+                                        )
+                                    },
+                                    text = {
+                                        Column {
+                                            Text("Device Sound Settings", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            Text("Ringtones, volumes & alarms", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                                        }
+                                    },
+                                    onClick = {
+                                        showSettingsMenu = false
+                                        try {
+                                            val intent = android.content.Intent(android.provider.Settings.ACTION_SOUND_SETTINGS).apply {
+                                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(intent)
+                                        } catch (e: Exception) {
+                                            try {
+                                                val intent = android.content.Intent(android.provider.Settings.ACTION_SETTINGS).apply {
+                                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                }
+                                                context.startActivity(intent)
+                                                Toast.makeText(context, "Opening main settings as fallback", Toast.LENGTH_SHORT).show()
+                                            } catch (ex: Exception) {
+                                                Toast.makeText(context, "Unable to launch system settings", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("device_settings_option")
+                                )
+                            }
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
@@ -211,7 +294,11 @@ fun DashboardScreen(
             ) {
                 NavigationBarItem(
                     selected = currentTab == Tab.Alarms,
-                    onClick = { currentTab = Tab.Alarms },
+                    onClick = {
+                        scope.launch {
+                            pagerState.animateScrollToPage(Tab.Alarms.ordinal)
+                        }
+                    },
                     icon = {
                         Icon(
                             imageVector = Icons.Default.Notifications,
@@ -223,7 +310,11 @@ fun DashboardScreen(
                 )
                 NavigationBarItem(
                     selected = currentTab == Tab.WorldClock,
-                    onClick = { currentTab = Tab.WorldClock },
+                    onClick = {
+                        scope.launch {
+                            pagerState.animateScrollToPage(Tab.WorldClock.ordinal)
+                        }
+                    },
                     icon = {
                         Icon(
                             imageVector = Icons.Default.Language,
@@ -235,7 +326,11 @@ fun DashboardScreen(
                 )
                 NavigationBarItem(
                     selected = currentTab == Tab.Stopwatch,
-                    onClick = { currentTab = Tab.Stopwatch },
+                    onClick = {
+                        scope.launch {
+                            pagerState.animateScrollToPage(Tab.Stopwatch.ordinal)
+                        }
+                    },
                     icon = {
                         Icon(
                             imageVector = Icons.Default.Timer,
@@ -247,7 +342,11 @@ fun DashboardScreen(
                 )
                 NavigationBarItem(
                     selected = currentTab == Tab.Notes,
-                    onClick = { currentTab = Tab.Notes },
+                    onClick = {
+                        scope.launch {
+                            pagerState.animateScrollToPage(Tab.Notes.ordinal)
+                        }
+                    },
                     icon = {
                         Icon(
                             imageVector = Icons.Default.Edit,
@@ -290,422 +389,435 @@ fun DashboardScreen(
         },
         containerColor = Color.Transparent
     ) { paddingValues ->
-        if (currentTab == Tab.WorldClock) {
-            WorldClockTab(
-                viewModel = viewModel,
-                currentTime = currentTime,
-                isDarkTheme = isDarkTheme,
-                onAddCityClick = { isAddCityOpen = true },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            )
-        } else if (currentTab == Tab.Stopwatch) {
-            StopwatchTab(
-                viewModel = viewModel,
-                isDarkTheme = isDarkTheme,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-            )
-        } else {
-            // Main container scrolling
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-            // Firestore status indicators
-            item {
-                AnimatedVisibility(visible = isSyncing) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)),
-                        shape = RoundedCornerShape(12.dp)
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) { page ->
+            when (Tab.values()[page]) {
+                Tab.Alarms -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(text = syncText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        }
-                    }
-                }
-            }
-
-            if (currentTab == Tab.Alarms) {
-                // Real-time Clock and Greeting Header
-                item {
-                    val hourOfDay = currentTime.get(Calendar.HOUR_OF_DAY)
-                    val seconds = currentTime.get(Calendar.SECOND)
-                    val greeting = when (hourOfDay) {
-                        in 5..11 -> "Good morning"
-                        in 12..17 -> "Good afternoon"
-                        in 18..21 -> "Good evening"
-                        else -> "Good night"
-                    }
-                    val greetingText = if (userName.isNotBlank()) "$greeting, $userName" else greeting
-                    val elegantDate = dateFormatter.format(currentTime.time)
-
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 6.dp)
-                            .testTag("greeting_clock_card"),
-                        shape = RoundedCornerShape(28.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 24.dp, horizontal = 20.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            // Friendly visual status badge or Greeting
-                            Box(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
-                                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = greetingText.uppercase(),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    letterSpacing = 1.5.sp
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(16.dp))
-
-                            // Elegant Ticking Clock UI
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                // Hours
-                                Text(
-                                    text = hourFormatter.format(currentTime.time),
-                                    fontSize = 58.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    letterSpacing = (-1.5).sp
-                                )
-
-                                // Colon blinks gracefully with every second to indicate live ticking
-                                val colonAlpha = if (seconds % 2 == 0) 1f else 0.25f
-                                Text(
-                                    text = ":",
-                                    fontSize = 58.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = colonAlpha),
-                                    modifier = Modifier.padding(horizontal = 2.dp)
-                                )
-
-                                // Minutes
-                                Text(
-                                    text = minuteFormatter.format(currentTime.time),
-                                    fontSize = 58.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    letterSpacing = (-1.5).sp
-                                )
-
-                                // Spacer before seconds
-                                Spacer(modifier = Modifier.width(6.dp))
-
-                                // Seconds and AM/PM Column
-                                Column(
-                                    verticalArrangement = Arrangement.Center,
-                                    horizontalAlignment = Alignment.Start,
-                                    modifier = Modifier.padding(start = 2.dp)
+                        // A1. Sync state notification
+                        item {
+                            AnimatedVisibility(visible = isSyncing) {
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)),
+                                    shape = RoundedCornerShape(12.dp)
                                 ) {
-                                    // Live Ticking Seconds Indicator with a blinking colon preceding the seconds
                                     Row(
+                                        modifier = Modifier.padding(12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Text(
-                                            text = ":",
-                                            fontSize = 22.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = colonAlpha),
-                                            modifier = Modifier.padding(end = 1.dp)
+                                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(text = syncText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    }
+                                }
+                            }
+                        }
+
+                        // A2. Real-time Clock and Greeting Header
+                        item {
+                            val hourOfDay = currentTime.get(Calendar.HOUR_OF_DAY)
+                            val seconds = currentTime.get(Calendar.SECOND)
+                            val greeting = when (hourOfDay) {
+                                in 5..11 -> "Good morning"
+                                in 12..17 -> "Good afternoon"
+                                in 18..21 -> "Good evening"
+                                else -> "Good night"
+                            }
+                            val greetingIcon = when (hourOfDay) {
+                                in 5..11 -> Icons.Default.WbSunny
+                                in 12..17 -> Icons.Default.WbSunny
+                                in 18..21 -> Icons.Default.WbTwilight
+                                else -> Icons.Default.NightsStay
+                            }
+                            val elegantDate = dateFormatter.format(currentTime.time)
+
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp)
+                                    .testTag("greeting_clock_card"),
+                                shape = RoundedCornerShape(28.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                ),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 24.dp, horizontal = 20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+                                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = greetingIcon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = secondsFormatter.format(currentTime.time),
-                                            fontSize = 22.sp,
-                                            fontWeight = FontWeight.SemiBold,
+                                            text = greeting.uppercase(),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.ExtraBold,
                                             color = MaterialTheme.colorScheme.primary,
-                                            letterSpacing = 0.5.sp
+                                            letterSpacing = 1.5.sp
                                         )
                                     }
 
-                                    // AM/PM Marker
-                                    Text(
-                                        text = amPmFormatter.format(currentTime.time).uppercase(),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                        letterSpacing = 1.sp
-                                    )
-                                }
-                            }
+                                    Spacer(modifier = Modifier.height(16.dp))
 
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            // Custom Day and Date display
-                            Text(
-                                text = elegantDate,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                letterSpacing = 0.5.sp
-                            )
-                        }
-                    }
-                }
-
-                // A. Next Alarm Hero Card (Editorial Aesthetic layout)
-                item {
-                    val hasNextAlarm = nextAlarm != null
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(160.dp)
-                            .testTag("countdown_card"),
-                        shape = RoundedCornerShape(28.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    text = "NEXT ALARM",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    letterSpacing = 2.sp
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                
-                                if (hasNextAlarm) {
-                                    val alarmTimeStr = nextAlarm!!.getFormattedTime()
-                                    val timeParts = alarmTimeStr.split(" ")
-                                    val timeDigits = timeParts.getOrNull(0) ?: alarmTimeStr
-                                    val amPm = timeParts.getOrNull(1) ?: ""
-                                    
-                                    Row(verticalAlignment = Alignment.Bottom) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
                                         Text(
-                                            text = timeDigits,
-                                            fontSize = 44.sp,
-                                            fontWeight = FontWeight.Light,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            text = hourFormatter.format(currentTime.time),
+                                            fontSize = 58.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            letterSpacing = (-1.5).sp
                                         )
-                                        if (amPm.isNotEmpty()) {
-                                            Spacer(modifier = Modifier.width(4.dp))
+
+                                        val colonAlpha = if (seconds % 2 == 0) 1f else 0.25f
+                                        Text(
+                                            text = ":",
+                                            fontSize = 58.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = colonAlpha),
+                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                        )
+
+                                        Text(
+                                            text = minuteFormatter.format(currentTime.time),
+                                            fontSize = 58.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            letterSpacing = (-1.5).sp
+                                        )
+
+                                        Spacer(modifier = Modifier.width(6.dp))
+
+                                        Column(
+                                            verticalArrangement = Arrangement.Center,
+                                            horizontalAlignment = Alignment.Start,
+                                            modifier = Modifier.padding(start = 2.dp)
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = ":",
+                                                    fontSize = 22.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = colonAlpha),
+                                                    modifier = Modifier.padding(end = 1.dp)
+                                                )
+                                                Text(
+                                                    text = secondsFormatter.format(currentTime.time),
+                                                    fontSize = 22.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    letterSpacing = 0.5.sp
+                                                )
+                                            }
+
                                             Text(
-                                                text = amPm,
-                                                fontSize = 18.sp,
-                                                fontWeight = FontWeight.Normal,
-                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                                modifier = Modifier.padding(bottom = 6.dp)
+                                                text = amPmFormatter.format(currentTime.time).uppercase(),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Black,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                                letterSpacing = 1.sp
                                             )
                                         }
                                     }
-                                } else {
-                                    Text(
-                                        text = "--:--",
-                                        fontSize = 44.sp,
-                                        fontWeight = FontWeight.Light,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.4f)
-                                    )
-                                }
-                            }
-                            
-                            Row(
-                                modifier = Modifier.fillMaxWidth().testTag("next_alarm_row"),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = countdownText,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Normal,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                
-                                Spacer(modifier = Modifier.width(8.dp))
-                                
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (hasNextAlarm) MaterialTheme.colorScheme.primary 
-                                            else MaterialTheme.colorScheme.surfaceVariant
-                                        )
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text(
-                                        text = if (hasNextAlarm) "ACTIVE" else "OFF",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (hasNextAlarm) MaterialTheme.colorScheme.onPrimary 
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        letterSpacing = 1.sp
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
 
-                // B. Active Alarm Cards list
-                if (sortedAlarms.isEmpty()) {
-                    item {
-                        // Empty state visual layout
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 60.dp)
-                                .testTag("empty_state_container"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(80.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Notifications,
-                                        contentDescription = "Empty Moon Indicator",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(40.dp)
+                                    Spacer(modifier = Modifier.height(12.dp))
+
+                                    Text(
+                                        text = elegantDate,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                        letterSpacing = 0.5.sp
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = "No Alarms Hooked Up",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Enjoy quiet, peaceful nights! Create one with + below.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 32.dp)
-                            )
+                        }
+
+                        // A3. Next Alarm Hero Card (Editorial Aesthetic layout)
+                        item {
+                            val hasNextAlarm = nextAlarm != null
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(160.dp)
+                                    .testTag("countdown_card"),
+                                shape = RoundedCornerShape(28.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(24.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "NEXT ALARM",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            letterSpacing = 2.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        
+                                        if (hasNextAlarm) {
+                                            val alarmTimeStr = nextAlarm!!.getFormattedTime()
+                                            val timeParts = alarmTimeStr.split(" ")
+                                            val timeDigits = timeParts.getOrNull(0) ?: alarmTimeStr
+                                            val amPm = timeParts.getOrNull(1) ?: ""
+                                            
+                                            Row(verticalAlignment = Alignment.Bottom) {
+                                                Text(
+                                                    text = timeDigits,
+                                                    fontSize = 44.sp,
+                                                    fontWeight = FontWeight.Light,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                                )
+                                                if (amPm.isNotEmpty()) {
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = amPm,
+                                                        fontSize = 18.sp,
+                                                        fontWeight = FontWeight.Normal,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                                        modifier = Modifier.padding(bottom = 6.dp)
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "--:--",
+                                                fontSize = 44.sp,
+                                                fontWeight = FontWeight.Light,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.4f)
+                                            )
+                                        }
+                                    }
+                                    
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().testTag("next_alarm_row"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = countdownText,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (hasNextAlarm) MaterialTheme.colorScheme.primary 
+                                                    else MaterialTheme.colorScheme.surfaceVariant
+                                                )
+                                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = if (hasNextAlarm) "ACTIVE" else "OFF",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (hasNextAlarm) MaterialTheme.colorScheme.onPrimary 
+                                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                letterSpacing = 1.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // A4. Active Alarm Cards list
+                        if (sortedAlarms.isEmpty()) {
+                            item {
+                                // Empty state visual layout
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 60.dp)
+                                        .testTag("empty_state_container"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(80.dp),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Notifications,
+                                                contentDescription = "Empty Moon Indicator",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(40.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = "No Alarms Hooked Up",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Enjoy quiet, peaceful nights! Create one with + below.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 32.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            items(sortedAlarms, key = { it.id }) { alarm ->
+                                AlarmCardItem(
+                                    alarm = alarm,
+                                    isDarkTheme = isDarkTheme,
+                                    onToggle = { viewModel.toggleAlarm(alarm) },
+                                    onEdit = {
+                                        editAlarmTarget = alarm
+                                        isEditing = true
+                                    },
+                                    onDelete = { viewModel.deleteAlarm(alarm) }
+                                )
+                            }
                         }
                     }
-                } else {
-                    items(sortedAlarms, key = { it.id }) { alarm ->
-                        AlarmCardItem(
-                            alarm = alarm,
-                            isDarkTheme = isDarkTheme,
-                            onToggle = { viewModel.toggleAlarm(alarm) },
-                            onEdit = {
-                                editAlarmTarget = alarm
-                                isEditing = true
-                            },
-                            onDelete = { viewModel.deleteAlarm(alarm) }
-                        )
-                    }
                 }
-            } else {
-                // Notes Tab Rendering
-                item {
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        placeholder = { Text("Search notes") },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Icon") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 4.dp)
-                            .testTag("note_search_input"),
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
-                        )
+                Tab.WorldClock -> {
+                    WorldClockTab(
+                        viewModel = viewModel,
+                        currentTime = currentTime,
+                        isDarkTheme = isDarkTheme,
+                        onAddCityClick = { isAddCityOpen = true },
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
+                Tab.Stopwatch -> {
+                    StopwatchTab(
+                        viewModel = viewModel,
+                        isDarkTheme = isDarkTheme,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                Tab.Notes -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        item {
+                            OutlinedTextField(
+                                value = searchText,
+                                onValueChange = { searchText = it },
+                                placeholder = { Text("Search notes") },
+                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Icon") },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 4.dp)
+                                    .testTag("note_search_input"),
+                                shape = RoundedCornerShape(12.dp),
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f)
+                                )
+                            )
+                        }
 
-                if (filteredNotes.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 60.dp)
-                                .testTag("empty_notes_container"),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(80.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Edit,
-                                        contentDescription = "Empty notes symbol",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(40.dp)
+                        if (filteredNotes.isEmpty()) {
+                            item {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 60.dp)
+                                        .testTag("empty_notes_container"),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.size(80.dp),
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = "Empty notes symbol",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(40.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = "Empty Annotations Board",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Jot down reminders, alarm descriptions, or annotations. Tap + to begin.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(horizontal = 32.dp)
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = "Empty Annotations Board",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Jot down reminders, alarm descriptions, or annotations. Tap + to begin.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(horizontal = 32.dp)
-                            )
+                        } else {
+                            items(filteredNotes, key = { it.id }) { note ->
+                                NoteListItem(
+                                    note = note,
+                                    onClick = {
+                                        viewingNoteTarget = note
+                                        isNoteViewing = true
+                                    },
+                                    onDelete = { viewModel.deleteNote(note) }
+                                )
+                            }
                         }
-                    }
-                } else {
-                    items(filteredNotes, key = { it.id }) { note ->
-                        NoteListItem(
-                            note = note,
-                            onClick = {
-                                viewingNoteTarget = note
-                                isNoteViewing = true
-                            },
-                            onDelete = { viewModel.deleteNote(note) }
-                        )
                     }
                 }
             }
@@ -768,7 +880,6 @@ fun DashboardScreen(
             )
         }
     }
-}
 
 @Composable
 fun NoteListItem(
@@ -1745,12 +1856,12 @@ fun WorldClockTab(
     val addedTimeZones by viewModel.addedCities.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
 
-    // Detect if page has been scrolled past the collapse threshold of the analog clock (fully collapsed)
-    val isScrolled = scrollState.value >= 150
-
     val localTz = TimeZone.getDefault()
     val tzDisplayName = remember(localTz) {
         localTz.getDisplayName(localTz.inDaylightTime(Date()), TimeZone.LONG, Locale.getDefault())
+    }
+    val tzShortName = remember(localTz) {
+        localTz.getDisplayName(localTz.inDaylightTime(Date()), TimeZone.SHORT, Locale.getDefault())
     }
 
     val timeFormatDigital = remember { SimpleDateFormat("hh:mm", Locale.getDefault()) }
@@ -1758,93 +1869,29 @@ fun WorldClockTab(
     val secondsFormat = remember { SimpleDateFormat(":ss", Locale.getDefault()) }
     val dateFormat = remember { SimpleDateFormat("EEEE, MMMM dd", Locale.getDefault()) }
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val scrollStateDp = with(density) { scrollState.value.toDp() }
+    
+    // Smooth custom interpolation parameters for collapsing local clock header (transition done over 140.dp range)
+    val transitionLimitDp = 140.dp
+    val scrollProgress = (scrollStateDp / transitionLimitDp).coerceIn(0f, 1f)
+    
+    val headerHeight = 280.dp - (190.dp * scrollProgress) // smoothly collapses from 280.dp down to 90.dp
+
     Box(modifier = modifier.fillMaxSize()) {
+        // 1. Scrollable List Content (drawn underneath the fixed header)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Anchor Spacer representing full header height at expanded position
+            Spacer(modifier = Modifier.height(280.dp))
+
             Spacer(modifier = Modifier.height(16.dp))
 
-            // 1 & 2. Hero Analog Clock & Local Timezone info that collapse together
-            val scrollProgress = remember(scrollState.value) {
-                (scrollState.value.toFloat() / 150f).coerceIn(0f, 1f)
-            }
-            val scale = 1f - (scrollProgress * 0.25f)
-            val alpha = 1f - scrollProgress
-            val collapsedHeightFactor = 1f - scrollProgress
-
-            if (collapsedHeightFactor > 0.01f) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(310.dp * collapsedHeightFactor)
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            alpha = alpha
-                        )
-                        .clipToBounds(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(200.dp)
-                            .padding(8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        AnalogClock(
-                            calendar = currentTime,
-                            isDarkTheme = isDarkTheme,
-                            modifier = Modifier.size(180.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // 2. Local Timezone / Time standard Information
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = tzDisplayName,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = dateFormat.format(currentTime.time),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                fontWeight = FontWeight.Medium,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
-                }
-            } else {
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // 3. Header title for Added cities
+            // Header title for Added cities
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1869,7 +1916,7 @@ fun WorldClockTab(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // 4. Added cities rows
+            // Added cities rows
             if (addedTimeZones.isEmpty()) {
                 Card(
                     modifier = Modifier
@@ -1931,83 +1978,128 @@ fun WorldClockTab(
             Spacer(modifier = Modifier.height(100.dp))
         }
 
-        // 5. Sticky Digital clock representation shown when scrolled
-        AnimatedVisibility(
-            visible = isScrolled,
-            enter = fadeIn() + slideInVertically { -it },
-            exit = fadeOut() + slideOutVertically { -it },
+        // 2. Collapsible Header (drawn on top of the scrolling list to eliminate overlap visual glitch)
+        Surface(
             modifier = Modifier
-                .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .height(headerHeight),
+            color = MaterialTheme.colorScheme.background,
+            shadowElevation = if (scrollProgress > 0f) 4.dp else 0.dp
         ) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
-                )
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Expanded Content (Analog Clock, timezone long-name, date)
+                if (scrollProgress < 0.99f) {
                     Column(
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                alpha = 1f - scrollProgress
+                                scaleX = 1f - (scrollProgress * 0.15f)
+                                scaleY = 1f - (scrollProgress * 0.15f)
+                            },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
                     ) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(140.dp)
+                                .padding(4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            AnalogClock(
+                                calendar = currentTime,
+                                isDarkTheme = isDarkTheme,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = tzDisplayName,
-                            fontSize = 13.sp,
+                            text = "$tzDisplayName ($tzShortName)",
                             fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 16.dp),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = dateFormat.format(currentTime.time),
-                            fontSize = 11.sp,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            textAlign = TextAlign.Center
                         )
                     }
+                }
 
+                // Collapsed Content (Sleek horizontal Digital clock & short standard abbreviation)
+                if (scrollProgress > 0.01f) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(90.dp)
+                            .align(Alignment.BottomCenter)
+                            .graphicsLayer {
+                                alpha = scrollProgress
+                            }
+                            .padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = timeFormatDigital.format(currentTime.time),
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = secondsFormat.format(currentTime.time),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = amPmFormat.format(currentTime.time).uppercase(),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
+                        Column {
+                            Text(
+                                text = tzShortName,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                letterSpacing = 1.sp
+                            )
+                            Text(
+                                text = "Local Time",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            )
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = timeFormatDigital.format(currentTime.time),
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = secondsFormat.format(currentTime.time),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = amPmFormat.format(currentTime.time).uppercase(),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
                     }
+                }
+
+                // Dynamic, smooth bottom divider fading to separate content
+                if (scrollProgress > 0f) {
+                    HorizontalDivider(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = scrollProgress * 0.4f),
+                        thickness = 1.dp
+                    )
                 }
             }
         }
@@ -2379,6 +2471,19 @@ fun StopwatchTab(
     }
     val centisText = String.format(Locale.getDefault(), ".%02d", centiseconds)
 
+    val numberPaint = remember(isDarkTheme) {
+        android.graphics.Paint().apply {
+            color = if (isDarkTheme) {
+                Color.White.copy(alpha = 0.45f).toArgb()
+            } else {
+                Color.Black.copy(alpha = 0.35f).toArgb()
+            }
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            isAntiAlias = true
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -2390,7 +2495,7 @@ fun StopwatchTab(
         // Large Premium Sweep Dial Container with Mechanical Notches
         Box(
             modifier = Modifier
-                .size(230.dp)
+                .size(280.dp)
                 .padding(4.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -2450,6 +2555,25 @@ fun StopwatchTab(
                     useCenter = false,
                     style = Stroke(width = strokeWidthVal + 2f, cap = StrokeCap.Round)
                 )
+
+                // Add numbers to stopwatch dial
+                numberPaint.textSize = radius * 0.11f
+                for (sec in 5..60 step 5) {
+                    val secIndex = if (sec == 60) 0 else sec
+                    val angleInDegrees = secIndex * 6f - 90f
+                    val angleInRadians = Math.toRadians(angleInDegrees.toDouble())
+                    val textDistance = dialRadius * 0.81f
+                    
+                    val x = center.x + textDistance * Math.cos(angleInRadians).toFloat()
+                    val y = center.y + textDistance * Math.sin(angleInRadians).toFloat() + (numberPaint.textSize / 3.4f)
+                    
+                    drawContext.canvas.nativeCanvas.drawText(
+                        sec.toString(),
+                        x,
+                        y,
+                        numberPaint
+                    )
+                }
             }
 
             // LAYER 2: Real-Time formatted digits at center (BEHIND the sweeping needle/hand)
@@ -2524,19 +2648,35 @@ fun StopwatchTab(
         // Dynamic Symmetrical Controls Button Row
         val isNeutral = totalMs == 0L
 
-        Row(
+        // Offset animation progress: 0f means centered, 1f means expanded outwards
+        val buttonOffsetAnimProgress by animateFloatAsState(
+            targetValue = if (isNeutral) 0f else 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessLow
+            ),
+            label = "buttonOffset"
+        )
+
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(86.dp)
                 .padding(horizontal = 24.dp),
-            horizontalArrangement = if (isNeutral) Arrangement.Center else Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+            contentAlignment = Alignment.Center
         ) {
-            // Left Button: LAP / RESET (Only shown when timer is active i.e., NOT neutral)
-            if (!isNeutral) {
+            val maxOffsetDp = 80.dp // distance from center to side
+            val currentOffsetDp = maxOffsetDp * buttonOffsetAnimProgress
+
+            // 1. LAP / RESET Button (Moves to the left: negative offset)
+            val leftButtonAlpha = buttonOffsetAnimProgress
+            val leftButtonScale = 0.5f + (0.5f * buttonOffsetAnimProgress)
+
+            if (buttonOffsetAnimProgress > 0.01f) {
                 val leftButtonBgColor = if (isRunning) {
                     MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
                 } else {
-                    Color(0xFFFF5252).copy(alpha = 0.12f) // red tone for "Reset" when paused
+                    Color(0xFFFF5252).copy(alpha = 0.12f) // red tone for Reset when paused
                 }
                 val leftButtonContentColor = if (isRunning) {
                     MaterialTheme.colorScheme.primary
@@ -2547,7 +2687,13 @@ fun StopwatchTab(
 
                 Box(
                     modifier = Modifier
+                        .offset(x = -currentOffsetDp)
                         .size(76.dp)
+                        .graphicsLayer {
+                            alpha = leftButtonAlpha
+                            scaleX = leftButtonScale
+                            scaleY = leftButtonScale
+                        }
                         .clip(CircleShape)
                         .background(leftButtonBgColor)
                         .border(1.5.dp, leftButtonBorderColor, CircleShape)
@@ -2561,16 +2707,31 @@ fun StopwatchTab(
                         .testTag("lap_reset_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = if (isRunning) "Lap" else "Reset",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 15.sp,
-                        color = leftButtonContentColor
-                    )
+                    Crossfade(
+                        targetState = isRunning,
+                        label = "leftButtonContent"
+                    ) { running ->
+                        if (running) {
+                            // Flag icon instead of lap text
+                            Icon(
+                                imageVector = Icons.Default.Flag,
+                                contentDescription = "Lap",
+                                tint = leftButtonContentColor,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        } else {
+                            Text(
+                                text = "Reset",
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 15.sp,
+                                color = leftButtonContentColor
+                            )
+                        }
+                    }
                 }
             }
 
-            // Right Button: START (Play) / PAUSE
+            // 2. START / PAUSE Button (Moves to the right: positive offset)
             val rightButtonBgColor = if (isRunning) {
                 Color(0xFFFF5252).copy(alpha = 0.15f)
             } else {
@@ -2589,6 +2750,7 @@ fun StopwatchTab(
 
             Box(
                 modifier = Modifier
+                    .offset(x = currentOffsetDp)
                     .size(76.dp)
                     .clip(CircleShape)
                     .background(rightButtonBgColor)
@@ -2603,12 +2765,17 @@ fun StopwatchTab(
                     .testTag("start_pause_button"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isRunning) "Pause stopwatch timer" else "Start stopwatch timer",
-                    tint = rightButtonContentColor,
-                    modifier = Modifier.size(34.dp)
-                )
+                Crossfade(
+                    targetState = isRunning,
+                    label = "rightButtonContent"
+                ) { running ->
+                    Icon(
+                        imageVector = if (running) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (running) "Pause stopwatch timer" else "Start stopwatch timer",
+                        tint = rightButtonContentColor,
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
             }
         }
 

@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
 import android.app.TimePickerDialog
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,15 +37,47 @@ fun EditAlarmDialog(
     val context = LocalContext.current
     val scrollState = rememberScrollState()
 
-    // Alarm properties state holding
-    var hour by remember { mutableStateOf(alarm?.hour ?: 7) }
-    var minute by remember { mutableStateOf(alarm?.minute ?: 30) }
+    // Default to current local time for new alarms
+    val currentCalendar = remember { Calendar.getInstance() }
+    var hour by remember { mutableStateOf(alarm?.hour ?: currentCalendar.get(Calendar.HOUR_OF_DAY)) }
+    var minute by remember { mutableStateOf(alarm?.minute ?: currentCalendar.get(Calendar.MINUTE)) }
     var label by remember { mutableStateOf(alarm?.label ?: "Alarm") }
     var isOneTime by remember { mutableStateOf(alarm?.isOneTime ?: true) }
     var selectedDays by remember { mutableStateOf((alarm?.repeatDays ?: emptyList()).toSet()) }
     var ringtone by remember { mutableStateOf(alarm?.ringtone ?: "Default Synth") }
     var snoozeMinutes by remember { mutableStateOf(alarm?.snoozeMinutes ?: 5) }
     var note by remember { mutableStateOf(alarm?.note ?: "") }
+
+    // We will save any imported custom files to internal storage for permanent background reading.
+    val customRingtones = remember { mutableStateListOf<java.io.File>() }
+
+    // Load any custom ringtones already in filesDir
+    LaunchedEffect(Unit) {
+        val ringtonesDir = java.io.File(context.filesDir, "custom_ringtones")
+        if (ringtonesDir.exists() && ringtonesDir.isDirectory) {
+            ringtonesDir.listFiles()?.filter { it.isFile }?.forEach {
+                if (!customRingtones.contains(it)) {
+                    customRingtones.add(it)
+                }
+            }
+        }
+    }
+
+    // Audio file picker launcher
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: android.net.Uri? ->
+        if (uri != null) {
+            val savedPath = saveRingtoneToInternalStorage(context, uri)
+            if (savedPath != null) {
+                val file = java.io.File(savedPath)
+                if (!customRingtones.contains(file)) {
+                    customRingtones.add(file)
+                }
+                ringtone = savedPath
+            }
+        }
+    }
 
     // Weekday constants
     val weekdaysList = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -66,18 +101,14 @@ fun EditAlarmDialog(
         String.format("%02d:%02d %s", displayHour, minute, amPm)
     }
 
-    // Native Material Time Picker Dialog Launch wrapper
-    val timePickerDialog = remember {
-        TimePickerDialog(
-            context,
-            { _, sHour, sMinute ->
-                hour = sHour
-                minute = sMinute
-            },
-            hour,
-            minute,
-            false // Am-Pm format preference
-        )
+    // Display friendly name of selected ringtone
+    val displayRingtoneName = remember(ringtone) {
+        if (ringtone.startsWith("/") || ringtone.contains("/")) {
+            val file = java.io.File(ringtone)
+            file.name
+        } else {
+            ringtone
+        }
     }
 
     AlertDialog(
@@ -107,7 +138,18 @@ fun EditAlarmDialog(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Button(
-                        onClick = { timePickerDialog.show() },
+                        onClick = {
+                            TimePickerDialog(
+                                context,
+                                { _, sHour, sMinute ->
+                                    hour = sHour
+                                    minute = sMinute
+                                },
+                                hour,
+                                minute,
+                                false // Am-Pm format preference
+                            ).show()
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(56.dp)
@@ -281,7 +323,7 @@ fun EditAlarmDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = ringtone,
+                                    text = displayRingtoneName,
                                     fontWeight = FontWeight.Medium,
                                     fontSize = 15.sp
                                 )
@@ -297,6 +339,7 @@ fun EditAlarmDialog(
                             onDismissRequest = { ringtoneExpanded = false },
                             modifier = Modifier.fillMaxWidth(0.7f)
                         ) {
+                            // 1. Built-in Preset Sounds
                             ringtonesList.forEach { sound ->
                                 DropdownMenuItem(
                                     text = { Text(sound) },
@@ -306,6 +349,51 @@ fun EditAlarmDialog(
                                     }
                                 )
                             }
+
+                            // 2. Custom Imported Sounds (if any)
+                            if (customRingtones.isNotEmpty()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                customRingtones.forEach { file ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Notifications,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(file.name, style = MaterialTheme.typography.bodyMedium)
+                                            }
+                                        },
+                                        onClick = {
+                                            ringtone = file.absolutePath
+                                            ringtoneExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Import Custom Sound...", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    }
+                                },
+                                onClick = {
+                                    ringtoneExpanded = false
+                                    audioPickerLauncher.launch("audio/*")
+                                }
+                            )
                         }
                     }
                 }
@@ -390,4 +478,44 @@ fun EditAlarmDialog(
             }
         }
     )
+}
+
+fun saveRingtoneToInternalStorage(context: android.content.Context, uri: android.net.Uri): String? {
+    try {
+        val contentResolver = context.contentResolver
+        var displayName = "custom_ringtone_${System.currentTimeMillis()}"
+        try {
+            val cursor = contentResolver.query(uri, null, null, null, null)
+            cursor?.use {
+                if (it.moveToFirst()) {
+                    val nameIndex = it.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                    if (nameIndex != -1) {
+                        val name = it.getString(nameIndex)
+                        if (!name.isNullOrBlank()) {
+                            displayName = name
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("RingtoneSave", "Error querying displayName:", e)
+        }
+
+        val cleanName = displayName.replace("[^a-zA-Z0-9._-]".toRegex(), "_")
+        val ringtonesDir = java.io.File(context.filesDir, "custom_ringtones")
+        if (!ringtonesDir.exists()) {
+            ringtonesDir.mkdirs()
+        }
+
+        val destFile = java.io.File(ringtonesDir, cleanName)
+        contentResolver.openInputStream(uri)?.use { inputStream ->
+            java.io.FileOutputStream(destFile).use { outputStream ->
+                inputStream.copyTo(outputStream)
+            }
+        }
+        return destFile.absolutePath
+    } catch (e: Exception) {
+        android.util.Log.e("RingtoneSave", "Error copying custom ringtone to storage:", e)
+        return null
+    }
 }

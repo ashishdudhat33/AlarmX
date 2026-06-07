@@ -83,7 +83,22 @@ object AlarmPlayer {
             "Forest Birds" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             "Digital Beep" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
             "Gentle Harp" -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            else -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            else -> {
+                if (ringtoneName.startsWith("/") || ringtoneName.contains("/")) {
+                    val file = java.io.File(ringtoneName)
+                    if (file.exists()) {
+                        Uri.fromFile(file)
+                    } else {
+                        try {
+                            Uri.parse(ringtoneName)
+                        } catch (e: Exception) {
+                            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        }
+                    }
+                } else {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                }
+            }
         } ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
 
         // 3. Play using MediaPlayer for loop support and better focus control
