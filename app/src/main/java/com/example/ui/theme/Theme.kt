@@ -7,6 +7,34 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
+private val BlackWhiteColorScheme = darkColorScheme(
+    primary = Color.White,
+    onPrimary = Color.Black,
+    primaryContainer = Color(0xFF222222),
+    onPrimaryContainer = Color.White,
+    secondary = Color(0xFFAAAAAA),
+    background = Color(0xFF000000),
+    surface = Color(0xFF121212),
+    onBackground = Color.White,
+    onSurface = Color.White,
+    surfaceVariant = Color(0xFF2C2C2C),
+    onSurfaceVariant = Color(0xFFDDDDDD)
+)
+
+private val BlackWhiteLightColorScheme = lightColorScheme(
+    primary = Color.Black,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFEEEEEE),
+    onPrimaryContainer = Color.Black,
+    secondary = Color(0xFF555555),
+    background = Color(0xFFFFFFFF),
+    surface = Color(0xFFF5F5F5),
+    onBackground = Color.Black,
+    onSurface = Color.Black,
+    surfaceVariant = Color(0xFFE0E0E0),
+    onSurfaceVariant = Color(0xFF333333)
+)
+
 private val DeepSlateColorScheme = darkColorScheme(
     primary = DeepSlatePrimary,
     onPrimary = DeepSlateOnPrimary,
@@ -121,25 +149,29 @@ private val WarmEspressoLightColorScheme = lightColorScheme(
 
 @Composable
 fun MyApplicationTheme(
-    themeName: String = "Deep Slate",
+    themeName: String = "Black & White",
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val colorScheme = if (darkTheme) {
         when (themeName) {
+            "Deep Slate" -> DeepSlateColorScheme
             "Sky Blue" -> SkyBlueColorScheme
             "Cyber Sunset" -> CyberSunsetColorScheme
             "Forest Zen" -> ForestZenColorScheme
             "Warm Espresso" -> WarmEspressoColorScheme
-            else -> DeepSlateColorScheme
+            "Black & White" -> BlackWhiteColorScheme
+            else -> BlackWhiteColorScheme
         }
     } else {
         when (themeName) {
+            "Deep Slate" -> DeepSlateLightColorScheme
             "Sky Blue" -> SkyBlueLightColorScheme
             "Cyber Sunset" -> CyberSunsetLightColorScheme
             "Forest Zen" -> ForestZenLightColorScheme
             "Warm Espresso" -> WarmEspressoLightColorScheme
-            else -> DeepSlateLightColorScheme
+            "Black & White" -> BlackWhiteLightColorScheme
+            else -> BlackWhiteLightColorScheme
         }
     }
 

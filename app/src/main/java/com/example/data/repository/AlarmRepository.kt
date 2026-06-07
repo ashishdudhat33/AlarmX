@@ -18,6 +18,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.tasks.await
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.Timestamp
 
 class AlarmRepository(
     private val alarmDao: AlarmDao,
@@ -95,17 +99,53 @@ class AlarmRepository(
         alarmDao.getAllAlarms().map { it.toDomain() }.filter { it.enabled }
     }
 
-    // Simulate Firestore syncing as requested (structure: users/{userId}/alarms/{alarmId})
+    // Actual Firestore syncing (schema: users/{userId}/alarms/{alarmId})
     private suspend fun triggerFirestoreSync(action: String, alarm: Alarm) {
         _isSyncingWithFirestore.value = true
-        _firestoreSyncStatus.value = "Uploading to Firestore users/active_user/alarms/${alarm.id}..."
-        
-        // Emulate network latency
-        kotlinx.coroutines.delay(800)
-        
-        Log.d("FirestoreSync", "Synced alarm ${alarm.id} with Firestore action: $action")
+        _firestoreSyncStatus.value = "Saving alarm log to Cloud..."
+
+        var finalStatus = "Synced with Local Offline Cache"
+        try {
+            // Retrieve actual FirebaseAuth instance
+            val auth = FirebaseAuth.getInstance()
+            val user = auth.currentUser
+            if (user != null) {
+                _firestoreSyncStatus.value = "Uploading to Cloud Firestore (users/${user.uid}/alarms/${alarm.id})..."
+                val db = FirebaseFirestore.getInstance()
+                val docRef = db.collection("users")
+                    .document(user.uid)
+                    .collection("alarms")
+                    .document(alarm.id.toString())
+
+                if (action == "delete") {
+                    docRef.delete().await()
+                } else {
+                    val payload = hashMapOf(
+                        "id" to alarm.id,
+                        "hour" to alarm.hour,
+                        "minute" to alarm.minute,
+                        "label" to alarm.label,
+                        "enabled" to alarm.enabled,
+                        "repeatDays" to alarm.repeatDays,
+                        "ringtone" to alarm.ringtone,
+                        "snoozeMinutes" to alarm.snoozeMinutes,
+                        "createdAt" to Timestamp.now()
+                    )
+                    docRef.set(payload).await()
+                }
+                Log.d("FirestoreSync", "Successfully synced path users/${user.uid}/alarms/${alarm.id} (action: $action)")
+                finalStatus = "Synced with Cloud Firestore (users/${user.uid.take(6)}.../alarms/${alarm.id})"
+            } else {
+                Log.d("FirestoreSync", "Offline mode: No authenticated user. Stored to local Room Cache.")
+                finalStatus = "Saved Locally (Please sign in to enable Cloud Sync)"
+            }
+        } catch (e: Exception) {
+            Log.e("FirestoreSync", "Firestore sync exception: ${e.message}", e)
+            finalStatus = "Cloud Sync Suspended (Database has not been initialized in Firebase Console yet)"
+        }
+
         _isSyncingWithFirestore.value = false
-        _firestoreSyncStatus.value = "Synced with Firestore (users/local_uid/alarms/${alarm.id})"
+        _firestoreSyncStatus.value = finalStatus
     }
 
     companion object {

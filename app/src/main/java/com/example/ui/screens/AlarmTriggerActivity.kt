@@ -83,6 +83,10 @@ class AlarmTriggerActivity : ComponentActivity() {
         val repository = AlarmRepository.getRepository(this)
         var alarmState by mutableStateOf<Alarm?>(null)
 
+        val prefs = getSharedPreferences("AlarmPrefs", Context.MODE_PRIVATE)
+        val currentTheme = prefs.getString("app_theme", "Black & White") ?: "Black & White"
+        val isDarkTheme = prefs.getBoolean("is_dark_theme", false)
+
         CoroutineScope(Dispatchers.Main).launch {
             val normalId = if (alarmId < 0) -alarmId else alarmId
             val item = repository.getAlarmById(normalId)
@@ -102,26 +106,26 @@ class AlarmTriggerActivity : ComponentActivity() {
         }
 
         setContent {
-            MyApplicationTheme {
+            MyApplicationTheme(themeName = currentTheme, darkTheme = isDarkTheme) {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     alarmState?.let { alarm ->
                         AlarmTriggerScreen(
-                            alarm = alarm,
-                            onSnooze = {
-                                snoozeAlarm(alarm.id)
-                            },
-                            onDismiss = {
-                                dismissAlarm(alarm.id)
-                            },
-                            modifier = Modifier.padding(innerPadding)
+                             alarm = alarm,
+                             onSnooze = {
+                                 snoozeAlarm(alarm.id)
+                             },
+                             onDismiss = {
+                                 dismissAlarm(alarm.id)
+                             },
+                             modifier = Modifier.padding(innerPadding)
                         )
                     } ?: Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0xFF0F0B1E)),
+                            .background(MaterialTheme.colorScheme.background),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = Color(0xFFFF4081))
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 }
             }
@@ -214,11 +218,11 @@ fun AlarmTriggerScreen(
         ), label = "alpha2"
     )
 
-    val alarmColor = Color(0xFFFF2E93) // Neon pink
+    val alarmColor = MaterialTheme.colorScheme.primary
     val bgGradients = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF0F0B1E), // Deep void
-            Color(0xFF2C1335)  // Nebula purple
+            MaterialTheme.colorScheme.background,
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
         )
     )
 
@@ -250,7 +254,7 @@ fun AlarmTriggerScreen(
                 Text(
                     text = currentDateStr,
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.LightGray.copy(alpha = 0.8f),
+                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f),
                     fontWeight = FontWeight.Light,
                     textAlign = TextAlign.Center
                 )
@@ -287,7 +291,7 @@ fun AlarmTriggerScreen(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-1).sp
                         ),
-                        color = Color.White
+                        color = MaterialTheme.colorScheme.onBackground
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
@@ -314,7 +318,7 @@ fun AlarmTriggerScreen(
                     onClick = onDismiss,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = alarmColor,
-                        contentColor = Color.White
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     modifier = Modifier
                         .fillMaxWidth(0.9f)
@@ -341,12 +345,12 @@ fun AlarmTriggerScreen(
                     }
                 }
 
-                // Transparent-styled Snooze option
+                // Transparent-styled Snooze option using theme containers
                 FilledTonalButton(
                     onClick = onSnooze,
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = Color.White.copy(alpha = 0.12f),
-                        contentColor = Color.White
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     ),
                     modifier = Modifier
                         .fillMaxWidth(0.9f)

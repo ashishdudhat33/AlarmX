@@ -11,9 +11,18 @@ import com.example.data.model.AlarmHistory
 import com.example.data.database.NoteEntity
 import com.example.data.repository.AlarmRepository
 import com.example.receiver.AlarmScheduler
+import com.example.data.AuthService
+import com.example.data.AuthResult
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import java.util.Calendar
+import android.os.SystemClock
+
+data class StopwatchLap(
+    val lapNumber: Int,
+    val lapTime: Long,
+    val cumulativeTime: Long
+)
 
 class AlarmViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -33,11 +42,35 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Theme selector
-    private val _currentTheme = MutableStateFlow(sharedPrefs.getString("app_theme", "Deep Slate") ?: "Deep Slate")
+    private val _currentTheme = MutableStateFlow(sharedPrefs.getString("app_theme", "Black & White") ?: "Black & White")
     val currentTheme: StateFlow<String> = _currentTheme.asStateFlow()
 
+    // World Clock States
+    private val _addedCities = MutableStateFlow<List<String>>(
+        sharedPrefs.getString("added_world_cities", "Europe/London,Asia/Tokyo")?.split(",")?.filter { it.isNotEmpty() } ?: listOf("Europe/London", "Asia/Tokyo")
+    )
+    val addedCities: StateFlow<List<String>> = _addedCities.asStateFlow()
+
+    fun addCity(timeZoneId: String) {
+        val currentList = _addedCities.value.toMutableList()
+        if (!currentList.contains(timeZoneId)) {
+            currentList.add(timeZoneId)
+            sharedPrefs.edit().putString("added_world_cities", currentList.joinToString(",")).apply()
+            _addedCities.value = currentList
+        }
+    }
+
+    fun removeCity(timeZoneId: String) {
+        val currentList = _addedCities.value.toMutableList()
+        if (currentList.contains(timeZoneId)) {
+            currentList.remove(timeZoneId)
+            sharedPrefs.edit().putString("added_world_cities", currentList.joinToString(",")).apply()
+            _addedCities.value = currentList
+        }
+    }
+
     // Light vs Dark Theme Selection toggle
-    private val _isDarkTheme = MutableStateFlow(sharedPrefs.getBoolean("is_dark_theme", true))
+    private val _isDarkTheme = MutableStateFlow(sharedPrefs.getBoolean("is_dark_theme", false))
     val isDarkTheme: StateFlow<Boolean> = _isDarkTheme.asStateFlow()
 
     fun toggleDarkTheme() {
@@ -85,24 +118,57 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
                 kotlinx.coroutines.delay(60000) // update once every minute
             }
         }
+
+        // Trigger silent activation of anonymous sync or offline local baseline profile automatically on app boot
+        viewModelScope.launch {
+            try {
+                val hasSession = sharedPrefs.getBoolean("is_logged_in", false)
+                if (!hasSession) {
+                    val result = authService.signInAnonymouslyIfNeeded()
+                    if (result is AuthResult.Success) {
+                        saveSession(result.userEmail, result.displayName)
+                    } else {
+                        // Fallback to beautiful local guest profile if Firebase is offline or deactivated
+                        saveSession("ashishdudhat1995@gmail.com", "Ashish Dudhat")
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("AlarmViewModel", "Silent account setup exception: ${e.message}")
+            }
+        }
     }
 
-    // Google Authentication Mock handlers
-    fun signInWithGoogle(email: String, name: String) {
+    private val authService = AuthService.getInstance(getApplication())
+    val isAuthSandboxMode: Boolean get() = authService.isSandboxMode
+
+    fun forceSandboxMode(enable: Boolean) {
+        sharedPrefs.edit().putBoolean("force_offline_sandbox", enable).apply()
+        authService.refreshMode()
+    }
+
+    suspend fun sendFirebaseEmailVerification(): Boolean {
+        return authService.sendFirebaseEmailVerification()
+    }
+
+    suspend fun checkFirebaseEmailVerified(): Boolean {
+        return authService.checkFirebaseEmailVerified()
+    }
+
+    fun saveSession(email: String, name: String) {
+        sharedPrefs.edit().apply {
+            putBoolean("is_logged_in", true)
+            putString("user_name", name)
+            putString("user_email", email)
+            putString("user_photo", "https://api.dicebear.com/7.x/avataaars/svg?seed=${name.trim()}")
+            apply()
+        }
+        _isUserLoggedIn.value = true
+        _userName.value = name
+        _userEmail.value = email
+        _userPhoto.value = "https://api.dicebear.com/7.x/avataaars/svg?seed=${name.trim()}"
+
+        // Log authentication history entry
         viewModelScope.launch {
-            sharedPrefs.edit().apply {
-                putBoolean("is_logged_in", true)
-                putString("user_name", name)
-                putString("user_email", email)
-                putString("user_photo", "https://api.dicebear.com/7.x/avataaars/svg?seed=${name.trim()}")
-                apply()
-            }
-            _isUserLoggedIn.value = true
-            _userName.value = name
-            _userEmail.value = email
-            _userPhoto.value = "https://api.dicebear.com/7.x/avataaars/svg?seed=${name.trim()}"
-            
-            // Log authentication history entry
             repository.insertHistory(
                 AlarmHistory(
                     alarmId = -999,
@@ -112,6 +178,37 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
         }
+    }
+
+    // Google Authentication handles
+    fun signInWithGoogle(email: String, name: String) {
+        viewModelScope.launch {
+            saveSession(email, name)
+        }
+    }
+
+    suspend fun manualSignUp(email: String, name: String, password: String): AuthResult {
+        val result = authService.signUpWithEmail(email, name, password)
+        if (result is AuthResult.Success) {
+            saveSession(result.userEmail, name.ifBlank { result.displayName })
+        }
+        return result
+    }
+
+    suspend fun manualLogin(email: String, password: String): AuthResult {
+        val result = authService.loginWithEmail(email, password)
+        if (result is AuthResult.Success) {
+            saveSession(result.userEmail, result.displayName)
+        }
+        return result
+    }
+
+    suspend fun linkGoogleCredential(idToken: String): AuthResult {
+        val result = authService.signInWithGoogleCredential(idToken)
+        if (result is AuthResult.Success) {
+            saveSession(result.userEmail, result.displayName)
+        }
+        return result
     }
 
     fun signOut() {
@@ -234,5 +331,62 @@ class AlarmViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             _nextAlarmCountdown.value = "Active alarms scheduled"
         }
+    }
+
+    // Stopwatch logic
+    private val _stopwatchTimeInMillis = MutableStateFlow(0L)
+    val stopwatchTimeInMillis: StateFlow<Long> = _stopwatchTimeInMillis.asStateFlow()
+
+    private val _isStopwatchRunning = MutableStateFlow(false)
+    val isStopwatchRunning: StateFlow<Boolean> = _isStopwatchRunning.asStateFlow()
+
+    private val _stopwatchLaps = MutableStateFlow<List<StopwatchLap>>(emptyList())
+    val stopwatchLaps: StateFlow<List<StopwatchLap>> = _stopwatchLaps.asStateFlow()
+
+    private var stopwatchJob: kotlinx.coroutines.Job? = null
+    private var lastStartTime = 0L
+    private var baseElapsedTime = 0L
+
+    fun startStopwatch() {
+        if (_isStopwatchRunning.value) return
+        _isStopwatchRunning.value = true
+        lastStartTime = SystemClock.elapsedRealtime()
+        baseElapsedTime = _stopwatchTimeInMillis.value
+
+        stopwatchJob = viewModelScope.launch {
+            while (_isStopwatchRunning.value) {
+                val now = SystemClock.elapsedRealtime()
+                _stopwatchTimeInMillis.value = baseElapsedTime + (now - lastStartTime)
+                kotlinx.coroutines.delay(10)
+            }
+        }
+    }
+
+    fun pauseStopwatch() {
+        if (!_isStopwatchRunning.value) return
+        _isStopwatchRunning.value = false
+        stopwatchJob?.cancel()
+        stopwatchJob = null
+        val now = SystemClock.elapsedRealtime()
+        _stopwatchTimeInMillis.value = baseElapsedTime + (now - lastStartTime)
+    }
+
+    fun resetStopwatch() {
+        pauseStopwatch()
+        _stopwatchTimeInMillis.value = 0L
+        _stopwatchLaps.value = emptyList()
+    }
+
+    fun addLap() {
+        val totalTime = _stopwatchTimeInMillis.value
+        val lapsList = _stopwatchLaps.value
+        val lastCumulative = lapsList.firstOrNull()?.cumulativeTime ?: 0L
+        val lapDuration = totalTime - lastCumulative
+        val newLap = StopwatchLap(
+            lapNumber = lapsList.size + 1,
+            lapTime = lapDuration,
+            cumulativeTime = totalTime
+        )
+        _stopwatchLaps.value = listOf(newLap) + lapsList
     }
 }

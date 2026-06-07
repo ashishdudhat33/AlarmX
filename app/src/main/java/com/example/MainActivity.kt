@@ -46,8 +46,8 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
 
-                // Redirect dynamically if session is logged in
-                val startRoute = if (isLoggedIn) "dashboard" else "login"
+                // Direct open alarm list dashboard immediately, bypassing login screen
+                val startRoute = "dashboard"
 
                 NavHost(
                     navController = navController,
@@ -81,7 +81,8 @@ class MainActivity : ComponentActivity() {
                                 navController.popBackStack()
                             },
                             onLogout = {
-                                navController.navigate("login") {
+                                // If logout occurs, reset to dashboard
+                                navController.navigate("dashboard") {
                                     popUpTo("dashboard") { inclusive = true }
                                 }
                             }

@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,16 +17,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.Alarm
 import com.example.ui.viewmodel.AlarmViewModel
+import com.example.ui.viewmodel.StopwatchLap
 import java.text.SimpleDateFormat
 import java.util.*
 import androidx.compose.foundation.verticalScroll
@@ -36,9 +43,17 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.animation.core.animateFloatAsState
 
 enum class Tab {
     Alarms,
+    WorldClock,
+    Stopwatch,
     Notes
 }
 
@@ -52,6 +67,7 @@ fun DashboardScreen(
     // 1. Reactive flow gathers
     val alarms by viewModel.allAlarms.collectAsStateWithLifecycle()
     val notesState by viewModel.allNotes.collectAsStateWithLifecycle()
+    val isDarkTheme by viewModel.isDarkTheme.collectAsStateWithLifecycle()
     val countdownText by viewModel.nextAlarmCountdown.collectAsStateWithLifecycle()
     val nextAlarm by viewModel.nextAlarm.collectAsStateWithLifecycle()
     
@@ -73,6 +89,7 @@ fun DashboardScreen(
 
     // Tab state selection
     var currentTab by remember { mutableStateOf(Tab.Alarms) }
+    var isAddCityOpen by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var editingNoteTarget by remember { mutableStateOf<com.example.data.database.NoteEntity?>(null) }
     var isNoteEditing by remember { mutableStateOf(false) }
@@ -142,14 +159,24 @@ fun DashboardScreen(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = if (currentTab == Tab.Alarms) "AlarmX" else "Annotations",
+                            text = when (currentTab) {
+                                Tab.Alarms -> "AlarmX"
+                                Tab.WorldClock -> "World Clock"
+                                Tab.Stopwatch -> "Stopwatch"
+                                Tab.Notes -> "Annotations"
+                            },
                             fontWeight = FontWeight.Bold,
                             fontSize = 22.sp,
                             letterSpacing = (-0.5).sp,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = if (currentTab == Tab.Alarms) "Never Miss a Moment" else "Notes & Thoughts",
+                            text = when (currentTab) {
+                                Tab.Alarms -> "Never Miss a Moment"
+                                Tab.WorldClock -> "Global Times & Differences"
+                                Tab.Stopwatch -> "Precision Timekeeping"
+                                Tab.Notes -> "Notes & Thoughts"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
@@ -158,23 +185,17 @@ fun DashboardScreen(
                     }
                 },
                 actions = {
-                    Surface(
+                    IconButton(
+                        onClick = onNavigateToSettings,
                         modifier = Modifier
-                            .padding(end = 16.dp)
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable { onNavigateToSettings() }
-                            .testTag("settings_button"),
-                        color = MaterialTheme.colorScheme.primary
+                            .padding(end = 8.dp)
+                            .testTag("settings_button")
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = userInitials,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontSize = 14.sp
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Settings,
+                            contentDescription = "Open Settings",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
@@ -201,6 +222,30 @@ fun DashboardScreen(
                     modifier = Modifier.testTag("alarms_tab_button")
                 )
                 NavigationBarItem(
+                    selected = currentTab == Tab.WorldClock,
+                    onClick = { currentTab = Tab.WorldClock },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = "World Clock Tab"
+                        )
+                    },
+                    label = { Text("World Clock", fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("world_clock_tab_button")
+                )
+                NavigationBarItem(
+                    selected = currentTab == Tab.Stopwatch,
+                    onClick = { currentTab = Tab.Stopwatch },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.Timer,
+                            contentDescription = "Stopwatch Tab"
+                        )
+                    },
+                    label = { Text("Stopwatch", fontWeight = FontWeight.Bold) },
+                    modifier = Modifier.testTag("stopwatch_tab_button")
+                )
+                NavigationBarItem(
                     selected = currentTab == Tab.Notes,
                     onClick = { currentTab = Tab.Notes },
                     icon = {
@@ -215,40 +260,63 @@ fun DashboardScreen(
             }
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    if (currentTab == Tab.Alarms) {
-                        editAlarmTarget = null
-                        isEditing = true
-                    } else {
-                        editingNoteTarget = null
-                        isNoteEditing = true
-                    }
-                },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .padding(16.dp)
-                    .testTag("create_button_fab"),
-                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "Create fresh element"
-                )
+            if (currentTab != Tab.Stopwatch) {
+                FloatingActionButton(
+                    onClick = {
+                        if (currentTab == Tab.Alarms) {
+                            editAlarmTarget = null
+                            isEditing = true
+                        } else if (currentTab == Tab.WorldClock) {
+                            isAddCityOpen = true
+                        } else {
+                            editingNoteTarget = null
+                            isNoteEditing = true
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .testTag("create_button_fab"),
+                    elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Create fresh element"
+                    )
+                }
             }
         },
         containerColor = Color.Transparent
     ) { paddingValues ->
-        // Main container scrolling
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        if (currentTab == Tab.WorldClock) {
+            WorldClockTab(
+                viewModel = viewModel,
+                currentTime = currentTime,
+                isDarkTheme = isDarkTheme,
+                onAddCityClick = { isAddCityOpen = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+            )
+        } else if (currentTab == Tab.Stopwatch) {
+            StopwatchTab(
+                viewModel = viewModel,
+                isDarkTheme = isDarkTheme,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+            )
+        } else {
+            // Main container scrolling
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             // Firestore status indicators
             item {
                 AnimatedVisibility(visible = isSyncing) {
@@ -556,6 +624,7 @@ fun DashboardScreen(
                     items(sortedAlarms, key = { it.id }) { alarm ->
                         AlarmCardItem(
                             alarm = alarm,
+                            isDarkTheme = isDarkTheme,
                             onToggle = { viewModel.toggleAlarm(alarm) },
                             onEdit = {
                                 editAlarmTarget = alarm
@@ -641,8 +710,16 @@ fun DashboardScreen(
                 }
             }
         }
+    }
 
         // Overlay dialog container launcher
+        if (isAddCityOpen) {
+            AddCityDialog(
+                viewModel = viewModel,
+                onDismiss = { isAddCityOpen = false }
+            )
+        }
+
         if (isEditing) {
             EditAlarmDialog(
                 alarm = editAlarmTarget,
@@ -1078,6 +1155,8 @@ fun EditNoteDialog(
             Box(
                 modifier = Modifier.fillMaxSize()
             ) {
+                val isKeyboardVisible = WindowInsets.isImeVisible
+
                 // 1. Editor Workspace
                 Column(
                     modifier = Modifier
@@ -1142,14 +1221,16 @@ fun EditNoteDialog(
                         }
                     }
 
-                    // Scrollable Writer Canvas
+                    // Unified Scrollable Writer Canvas
+                    val scrollState = rememberScrollState()
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .verticalScroll(scrollState)
                             .imePadding()
                             .padding(horizontal = 24.dp, vertical = 8.dp)
-                            .padding(bottom = 120.dp), // Leaves precise non-overlapping space for Swatch Panel when keyboard is hidden
+                            .padding(bottom = if (isKeyboardVisible) 16.dp else 150.dp), // Dynamic padding based on keyboard state
                         verticalArrangement = Arrangement.Top
                     ) {
                         // Minimalistic Borderless Title
@@ -1224,63 +1305,65 @@ fun EditNoteDialog(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f)
+                                .heightIn(min = 320.dp) // Large minimum height ensures scrollability even with small text
                                 .testTag("note_edit_content")
                         )
                     }
                 }
 
                 // 2. Bottom Swatch Panel (drawn absolutely at bottom, safe and proper padding)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .navigationBarsPadding() // Ensures proper spacing above bottom navigation pill!
-                        .padding(bottom = 28.dp) // Slide the color panel up so it is fully visible and not cut off
-                        .background(Color.White.copy(alpha = 0.45f), shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)) // Soft rounded container for beautiful floating aesthetics
-                        .padding(horizontal = 24.dp, vertical = 20.dp)
-                ) {
-                    Text(
-                        text = "STICKY COLOR BACKGROUND",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF1C1B1F).copy(alpha = 0.5f),
-                        letterSpacing = 1.2.sp
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                if (!isKeyboardVisible) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding() // Ensures proper spacing above bottom navigation pill!
+                            .padding(bottom = 28.dp) // Slide the color panel up so it is fully visible and not cut off
+                            .background(Color.White.copy(alpha = 0.45f), shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)) // Soft rounded container for beautiful floating aesthetics
+                            .padding(horizontal = 24.dp, vertical = 20.dp)
                     ) {
-                        colorOptions.forEach { (_, hex) ->
-                            val optionColor = Color(android.graphics.Color.parseColor(hex))
-                            val isSelected = selectedColor == hex
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(optionColor)
-                                    .clickable { selectedColor = hex }
-                                    .padding(2.dp)
-                                    .testTag("color_preset_$hex")
-                            ) {
-                                if (isSelected) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.25f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Selected Preset Icon",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                        Text(
+                            text = "STICKY COLOR BACKGROUND",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF1C1B1F).copy(alpha = 0.5f),
+                            letterSpacing = 1.2.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            colorOptions.forEach { (_, hex) ->
+                                val optionColor = Color(android.graphics.Color.parseColor(hex))
+                                val isSelected = selectedColor == hex
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(optionColor)
+                                        .clickable { selectedColor = hex }
+                                        .padding(2.dp)
+                                        .testTag("color_preset_$hex")
+                                ) {
+                                    if (isSelected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.25f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Selected Preset Icon",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1295,6 +1378,7 @@ fun EditNoteDialog(
 @Composable
 fun AlarmCardItem(
     alarm: Alarm,
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
     onToggle: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -1304,6 +1388,13 @@ fun AlarmCardItem(
         MaterialTheme.colorScheme.onSurface
     } else {
         MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    }
+
+    // High contrast monochrome styling (Black/White) to bypass dynamic colorful themes for readability
+    val timeDigitsColor = if (alarm.enabled) {
+        if (isDarkTheme) Color.White else Color(0xFF121212)
+    } else {
+        (if (isDarkTheme) Color.White else Color(0xFF121212)).copy(alpha = 0.45f)
     }
 
     val timeParts = remember(alarm) {
@@ -1348,16 +1439,16 @@ fun AlarmCardItem(
                     Text(
                         text = timeDigits,
                         fontSize = 32.sp,
-                        fontWeight = FontWeight.Light,
-                        color = displayColor
+                        fontWeight = FontWeight.Bold,
+                        color = timeDigitsColor
                     )
                     if (amPmString.isNotEmpty()) {
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = amPmString,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = displayColor.copy(alpha = 0.6f),
+                            fontWeight = FontWeight.Bold,
+                            color = timeDigitsColor.copy(alpha = 0.6f),
                             modifier = Modifier.padding(bottom = 3.dp)
                         )
                     }
@@ -1447,6 +1538,1249 @@ fun AlarmCardItem(
                         tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
                         modifier = Modifier.size(20.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+// ==========================================
+// WORLD CLOCK COMPONENT IMPLEMENTATIONS
+// ==========================================
+
+data class CityClock(
+    val name: String,
+    val country: String,
+    val timeZoneId: String,
+    val flag: String = ""
+)
+
+val supportedCities = listOf(
+    CityClock("Amsterdam", "Netherlands", "Europe/Amsterdam", "🇳🇱"),
+    CityClock("Athens", "Greece", "Europe/Athens", "🇬🇷"),
+    CityClock("Auckland", "New Zealand", "Pacific/Auckland", "🇳🇿"),
+    CityClock("Bangkok", "Thailand", "Asia/Bangkok", "🇹🇭"),
+    CityClock("Beijing", "China", "Asia/Shanghai", "🇨🇳"),
+    CityClock("Berlin", "Germany", "Europe/Berlin", "🇩🇪"),
+    CityClock("Cairo", "Egypt", "Africa/Cairo", "🇪🇬"),
+    CityClock("Cape Town", "South Africa", "Africa/Johannesburg", "🇿🇦"),
+    CityClock("Chicago", "United States", "America/Chicago", "🇺🇸"),
+    CityClock("Dubai", "United Arab Emirates", "Asia/Dubai", "🇦🇪"),
+    CityClock("Hong Kong", "China", "Asia/Hong_Kong", "🇭🇰"),
+    CityClock("Istanbul", "Turkey", "Europe/Istanbul", "🇹🇷"),
+    CityClock("Jakarta", "Indonesia", "Asia/Jakarta", "🇮🇩"),
+    CityClock("Jerusalem", "Israel", "Asia/Jerusalem", "🇮🇱"),
+    CityClock("Karachi", "Pakistan", "Asia/Karachi", "🇵🇰"),
+    CityClock("Lagos", "Nigeria", "Africa/Lagos", "🇳🇬"),
+    CityClock("London", "United Kingdom", "Europe/London", "🇬🇧"),
+    CityClock("Los Angeles", "United States", "America/Los_Angeles", "🇺🇸"),
+    CityClock("Madrid", "Spain", "Europe/Madrid", "🇪🇸"),
+    CityClock("Manila", "Philippines", "Asia/Manila", "🇵🇭"),
+    CityClock("Mexico City", "Mexico", "America/Mexico_City", "🇲🇽"),
+    CityClock("Moscow", "Russia", "Europe/Moscow", "🇷🇺"),
+    CityClock("Mumbai", "India", "Asia/Kolkata", "🇮🇳"),
+    CityClock("Nairobi", "Kenya", "Africa/Nairobi", "🇰🇪"),
+    CityClock("New Delhi", "India", "Asia/Kolkata", "🇮🇳"),
+    CityClock("New York", "United States", "America/New_York", "🇺🇸"),
+    CityClock("Paris", "France", "Europe/Paris", "🇫🇷"),
+    CityClock("Reykjavik", "Iceland", "Atlantic/Reykjavik", "🇮🇸"),
+    CityClock("Rio de Janeiro", "Brazil", "America/Sao_Paulo", "🇧🇷"),
+    CityClock("Rome", "Italy", "Europe/Rome", "🇮🇹"),
+    CityClock("San Francisco", "United States", "America/Los_Angeles", "🇺🇸"),
+    CityClock("São Paulo", "Brazil", "America/Sao_Paulo", "🇧🇷"),
+    CityClock("Seoul", "South Korea", "Asia/Seoul", "🇰🇷"),
+    CityClock("Shanghai", "China", "Asia/Shanghai", "🇨🇳"),
+    CityClock("Singapore", "Singapore", "Asia/Singapore", "🇸🇬"),
+    CityClock("Sydney", "Australia", "Australia/Sydney", "🇦🇺"),
+    CityClock("Tokyo", "Japan", "Asia/Tokyo", "🇯🇵"),
+    CityClock("Toronto", "Canada", "America/Toronto", "🇨🇦"),
+    CityClock("Vancouver", "Canada", "America/Vancouver", "🇨🇦"),
+    CityClock("Vienna", "Austria", "Europe/Vienna", "🇦🇹"),
+    CityClock("Zurich", "Switzerland", "Europe/Zurich", "🇨🇭")
+).sortedBy { it.name }
+
+@Composable
+fun AnalogClock(
+    calendar: Calendar,
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
+    modifier: Modifier = Modifier
+) {
+    val outlineColor = MaterialTheme.colorScheme.primary
+    val handColor = if (isDarkTheme) Color.White else Color(0xFF121212)
+    val secondHandColor = MaterialTheme.colorScheme.primary
+
+    val paint = remember(isDarkTheme, handColor) {
+        android.graphics.Paint().apply {
+            color = handColor.toArgb()
+            textAlign = android.graphics.Paint.Align.CENTER
+            typeface = android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.BOLD)
+            isAntiAlias = true
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        val width = size.width
+        val height = size.height
+        val radius = kotlin.math.min(width, height) / 2f
+        val center = androidx.compose.ui.geometry.Offset(width / 2f, height / 2f)
+
+        // Draw Clock Face Background Circle
+        drawCircle(
+            color = outlineColor.copy(alpha = 0.05f),
+            radius = radius,
+            center = center
+        )
+
+        // Draw Border
+        drawCircle(
+            color = outlineColor.copy(alpha = 0.25f),
+            radius = radius - 4f,
+            center = center,
+            style = Stroke(width = 4f)
+        )
+
+        // Draw 12 Hour Ticks (Inner, shorter ones)
+        for (i in 0 until 12) {
+            val angle = i * 30.0
+            val angleRad = Math.toRadians(angle)
+            val isMain = i % 3 == 0
+            val tickLength = if (isMain) radius * 0.10f else radius * 0.05f
+            val tickWidth = if (isMain) 4f else 2f
+
+            val startX = center.x + (radius - 12f) * kotlin.math.sin(angleRad).toFloat()
+            val startY = center.y - (radius - 12f) * kotlin.math.cos(angleRad).toFloat()
+            val endX = center.x + (radius - 12f - tickLength) * kotlin.math.sin(angleRad).toFloat()
+            val endY = center.y - (radius - 12f - tickLength) * kotlin.math.cos(angleRad).toFloat()
+
+            drawLine(
+                color = handColor.copy(alpha = if (isMain) 0.6f else 0.3f),
+                start = androidx.compose.ui.geometry.Offset(startX, startY),
+                end = androidx.compose.ui.geometry.Offset(endX, endY),
+                strokeWidth = tickWidth
+            )
+        }
+
+        // Draw numbers beautiful design
+        paint.textSize = radius * 0.17f
+        for (hour in 1..12) {
+            val angle = hour * 30.0
+            val angleRad = Math.toRadians(angle)
+            val textDistance = radius * 0.72f // Beautiful position inside dial
+            val x = center.x + textDistance * kotlin.math.sin(angleRad).toFloat()
+            val y = center.y - textDistance * kotlin.math.cos(angleRad).toFloat() + (paint.textSize / 3.4f)
+
+            drawContext.canvas.nativeCanvas.drawText(
+                hour.toString(),
+                x,
+                y,
+                paint
+            )
+        }
+
+        val hours = calendar.get(Calendar.HOUR)
+        val minutes = calendar.get(Calendar.MINUTE)
+        val seconds = calendar.get(Calendar.SECOND)
+
+        val hourHandLength = radius * 0.45f
+        val minuteHandLength = radius * 0.68f
+        val secondHandLength = radius * 0.80f
+
+        val secondAngle = seconds * 6.0
+        val minuteAngle = (minutes + seconds / 60.0) * 6.0
+        val hourAngle = (hours + minutes / 60.0) * 30.0
+
+        // Hour Hand
+        val hourRad = Math.toRadians(hourAngle)
+        val hourEndX = center.x + hourHandLength * kotlin.math.sin(hourRad).toFloat()
+        val hourEndY = center.y - hourHandLength * kotlin.math.cos(hourRad).toFloat()
+        drawLine(
+            color = handColor,
+            start = center,
+            end = androidx.compose.ui.geometry.Offset(hourEndX, hourEndY),
+            strokeWidth = 8f,
+            cap = StrokeCap.Round
+        )
+
+        // Minute Hand
+        val minuteRad = Math.toRadians(minuteAngle)
+        val minuteEndX = center.x + minuteHandLength * kotlin.math.sin(minuteRad).toFloat()
+        val minuteEndY = center.y - minuteHandLength * kotlin.math.cos(minuteRad).toFloat()
+        drawLine(
+            color = handColor,
+            start = center,
+            end = androidx.compose.ui.geometry.Offset(minuteEndX, minuteEndY),
+            strokeWidth = 5f,
+            cap = StrokeCap.Round
+        )
+
+        // Second Hand
+        val secondRad = Math.toRadians(secondAngle)
+        val secondEndX = center.x + secondHandLength * kotlin.math.sin(secondRad).toFloat()
+        val secondEndY = center.y - secondHandLength * kotlin.math.cos(secondRad).toFloat()
+        drawLine(
+            color = secondHandColor,
+            start = center,
+            end = androidx.compose.ui.geometry.Offset(secondEndX, secondEndY),
+            strokeWidth = 3f,
+            cap = StrokeCap.Round
+        )
+
+        // Pin Hub Center
+        drawCircle(
+            color = outlineColor,
+            radius = 6f,
+            center = center
+        )
+    }
+}
+
+@Composable
+fun WorldClockTab(
+    viewModel: AlarmViewModel,
+    currentTime: Calendar,
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
+    onAddCityClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val addedTimeZones by viewModel.addedCities.collectAsStateWithLifecycle()
+    val scrollState = rememberScrollState()
+
+    // Detect if page has been scrolled past the collapse threshold of the analog clock (fully collapsed)
+    val isScrolled = scrollState.value >= 150
+
+    val localTz = TimeZone.getDefault()
+    val tzDisplayName = remember(localTz) {
+        localTz.getDisplayName(localTz.inDaylightTime(Date()), TimeZone.LONG, Locale.getDefault())
+    }
+
+    val timeFormatDigital = remember { SimpleDateFormat("hh:mm", Locale.getDefault()) }
+    val amPmFormat = remember { SimpleDateFormat("a", Locale.getDefault()) }
+    val secondsFormat = remember { SimpleDateFormat(":ss", Locale.getDefault()) }
+    val dateFormat = remember { SimpleDateFormat("EEEE, MMMM dd", Locale.getDefault()) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // 1 & 2. Hero Analog Clock & Local Timezone info that collapse together
+            val scrollProgress = remember(scrollState.value) {
+                (scrollState.value.toFloat() / 150f).coerceIn(0f, 1f)
+            }
+            val scale = 1f - (scrollProgress * 0.25f)
+            val alpha = 1f - scrollProgress
+            val collapsedHeightFactor = 1f - scrollProgress
+
+            if (collapsedHeightFactor > 0.01f) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(310.dp * collapsedHeightFactor)
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            alpha = alpha
+                        )
+                        .clipToBounds(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(200.dp)
+                            .padding(8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AnalogClock(
+                            calendar = currentTime,
+                            isDarkTheme = isDarkTheme,
+                            modifier = Modifier.size(180.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // 2. Local Timezone / Time standard Information
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = tzDisplayName,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = dateFormat.format(currentTime.time),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                fontWeight = FontWeight.Medium,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // 3. Header title for Added cities
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "WORLDWATCH LIST",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    letterSpacing = 1.5.sp
+                )
+                Text(
+                    text = "${addedTimeZones.size} cities",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // 4. Added cities rows
+            if (addedTimeZones.isEmpty()) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f)
+                    )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 32.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Default.Public,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Your list is empty",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Tap the plus button below to add global timezone watches.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                style = MaterialTheme.typography.bodySmall,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            } else {
+                addedTimeZones.forEach { cityId ->
+                    val cityInfo = remember(cityId) { 
+                        supportedCities.firstOrNull { it.name == cityId || it.timeZoneId == cityId } 
+                    }
+                    if (cityInfo != null) {
+                        WorldCityCard(
+                            city = cityInfo,
+                            currentTime = currentTime,
+                            isDarkTheme = isDarkTheme,
+                            onRemove = { viewModel.removeCity(cityId) }
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(100.dp))
+        }
+
+        // 5. Sticky Digital clock representation shown when scrolled
+        AnimatedVisibility(
+            visible = isScrolled,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f)
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = tzDisplayName,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = dateFormat.format(currentTime.time),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 8.dp)
+                    ) {
+                        Text(
+                            text = timeFormatDigital.format(currentTime.time),
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = secondsFormat.format(currentTime.time),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = amPmFormat.format(currentTime.time).uppercase(),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun WorldCityCard(
+    city: CityClock,
+    currentTime: Calendar,
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cityCalendar = remember(currentTime, city.timeZoneId) {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone(city.timeZoneId))
+        cal.timeInMillis = currentTime.timeInMillis
+        cal
+    }
+
+    val timeFormat = remember { SimpleDateFormat("hh:mm", Locale.getDefault()) }
+    timeFormat.timeZone = TimeZone.getTimeZone(city.timeZoneId)
+
+    val amPmFormat = remember { SimpleDateFormat("a", Locale.getDefault()) }
+    amPmFormat.timeZone = TimeZone.getTimeZone(city.timeZoneId)
+
+    val dateFormat = remember { SimpleDateFormat("EEE, d MMM", Locale.getDefault()) }
+    dateFormat.timeZone = TimeZone.getTimeZone(city.timeZoneId)
+
+    val diffString = remember(currentTime, city.timeZoneId) {
+        val localTz = TimeZone.getDefault()
+        val targetTz = TimeZone.getTimeZone(city.timeZoneId)
+        val now = currentTime.timeInMillis
+        val diffMs = targetTz.getOffset(now) - localTz.getOffset(now)
+        val diffHours = diffMs / 3600000.0
+
+        if (diffHours == 0.0) {
+            null
+        } else {
+            val sign = if (diffHours > 0) "+" else ""
+            val formattedHours = if (diffHours % 1.0 == 0.0) {
+                diffHours.toInt().toString()
+            } else {
+                String.format(Locale.US, "%.1f", diffHours)
+            }
+            "${sign}${formattedHours}h"
+        }
+    }
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .testTag("world_city_card_${city.name}"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Left content: Flag + Details
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.3f)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = city.flag.ifEmpty { "🌐" },
+                            fontSize = 22.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = city.name,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (diffString != null) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = diffString,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "${city.country} • ${dateFormat.format(cityCalendar.time)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Right content: Time (aligned perfectly to the end)
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.padding(start = 12.dp)
+            ) {
+                val timeDigitsColor = if (isDarkTheme) Color.White else Color(0xFF121212)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = timeFormat.format(cityCalendar.time),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 22.sp,
+                        color = timeDigitsColor
+                    )
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text(
+                        text = amPmFormat.format(cityCalendar.time).uppercase(),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = timeDigitsColor.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AddCityDialog(
+    viewModel: AlarmViewModel,
+    onDismiss: () -> Unit
+) {
+    val addedTimeZones by viewModel.addedCities.collectAsStateWithLifecycle()
+    var searchFilter by remember { mutableStateOf("") }
+
+    val filteredCities = remember(searchFilter) {
+        if (searchFilter.isBlank()) {
+            supportedCities
+        } else {
+            supportedCities.filter {
+                it.name.contains(searchFilter, ignoreCase = true) ||
+                it.country.contains(searchFilter, ignoreCase = true)
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.8f)
+                .padding(8.dp)
+                .testTag("add_city_dialog"),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(20.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Add World Watch",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss Add Watch Dialog",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = searchFilter,
+                    onValueChange = { searchFilter = it },
+                    placeholder = { Text("Filter by city or country") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Icon") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("city_search_input"),
+                    shape = RoundedCornerShape(12.dp),
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (filteredCities.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 40.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No matching cities or countries",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                            }
+                        }
+                    } else {
+                        items(filteredCities) { city ->
+                            val isAdded = addedTimeZones.contains(city.name) || addedTimeZones.contains(city.timeZoneId)
+                            CitySelectionRow(
+                                city = city,
+                                isAlreadyAdded = isAdded,
+                                onSelect = {
+                                    if (isAdded) {
+                                        val keyToRemove = if (addedTimeZones.contains(city.name)) city.name else city.timeZoneId
+                                        viewModel.removeCity(keyToRemove)
+                                    } else {
+                                        viewModel.addCity(city.name)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CitySelectionRow(
+    city: CityClock,
+    isAlreadyAdded: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onSelect() }
+            .testTag("select_city_${city.name}"),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (isAlreadyAdded) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.15f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)
+            }
+        ),
+        border = if (isAlreadyAdded) {
+            androidx.compose.foundation.BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+            )
+        } else null
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = city.flag.ifEmpty { "🌐" },
+                    fontSize = 20.sp,
+                    modifier = Modifier.padding(end = 12.dp)
+                )
+                Column {
+                    Text(
+                        text = city.name,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = city.country,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    )
+                }
+            }
+
+            Icon(
+                imageVector = if (isAlreadyAdded) Icons.Default.CheckCircle else Icons.Default.AddCircleOutline,
+                contentDescription = if (isAlreadyAdded) "Selected" else "Click to add",
+                tint = if (isAlreadyAdded) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// COHESIVE REAL-TIME STOPWATCH TAB DESIGN WITH LAP HIGHLIGHTS
+// -------------------------------------------------------------
+@Composable
+fun StopwatchTab(
+    viewModel: AlarmViewModel,
+    isDarkTheme: Boolean = isSystemInDarkTheme(),
+    modifier: Modifier = Modifier
+) {
+    val stopwatchTime by viewModel.stopwatchTimeInMillis.collectAsStateWithLifecycle()
+    val isRunning by viewModel.isStopwatchRunning.collectAsStateWithLifecycle()
+    val laps by viewModel.stopwatchLaps.collectAsStateWithLifecycle()
+
+    // Centiseconds resolution calculations
+    val totalMs = stopwatchTime
+    val hours = (totalMs / 3600000)
+    val minutes = (totalMs % 3600000) / 60000
+    val seconds = (totalMs % 60000) / 1000
+    val centiseconds = (totalMs % 1000) / 10
+
+    val timeText = if (hours > 0) {
+        String.format(Locale.getDefault(), "%02d:%02d:%02d", hours, minutes, seconds)
+    } else {
+        String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds)
+    }
+    val centisText = String.format(Locale.getDefault(), ".%02d", centiseconds)
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Large Premium Sweep Dial Container with Mechanical Notches
+        Box(
+            modifier = Modifier
+                .size(230.dp)
+                .padding(4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            // LAYER 1: Analog Clock Dial Face (Background circle, notches, ticks)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val radius = size.minDimension / 2f
+                val strokeWidthVal = 6f
+                val dialRadius = radius - strokeWidthVal
+
+                // Render aesthetic background Track
+                drawCircle(
+                    color = if (isDarkTheme) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f),
+                    radius = dialRadius,
+                    style = Stroke(width = strokeWidthVal)
+                )
+
+                // Draw aesthetic fine-grained tick marks representing mechanical clock notches
+                val numTicks = 60
+                val tickColor = if (isDarkTheme) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.12f)
+                val accentTickColor = if (isRunning) Color(0xFF00E676).copy(alpha = 0.5f) else Color(0xFFFFB300).copy(alpha = 0.5f)
+                
+                for (i in 0 until numTicks) {
+                    val angleInDegrees = i * 6f - 90f // Convert index to degrees, offset by -90 for vertical alignment
+                    val angleInRadians = Math.toRadians(angleInDegrees.toDouble())
+                    val isMajor = i % 5 == 0
+                    
+                    val tickLength = if (isMajor) 12f else 6f
+                    val tickWidth = if (isMajor) 3f else 1.5f
+                    val currentTickColor = if (isMajor) accentTickColor else tickColor
+                    
+                    val startX = center.x + (dialRadius - strokeWidthVal - 2f) * Math.cos(angleInRadians).toFloat()
+                    val startY = center.y + (dialRadius - strokeWidthVal - 2f) * Math.sin(angleInRadians).toFloat()
+                    
+                    val endX = center.x + (dialRadius - strokeWidthVal - 2f - tickLength) * Math.cos(angleInRadians).toFloat()
+                    val endY = center.y + (dialRadius - strokeWidthVal - 2f - tickLength) * Math.sin(angleInRadians).toFloat()
+                    
+                    drawLine(
+                        color = currentTickColor,
+                        start = Offset(startX, startY),
+                        end = Offset(endX, endY),
+                        strokeWidth = tickWidth
+                    )
+                }
+
+                // Draw active visual indicator arc (soft transparent background arc)
+                val startAngle = -90f
+                val sweepAngle = ((totalMs % 60000) / 60000f) * 360f
+
+                drawArc(
+                    color = if (isRunning) {
+                        Color(0xFF00E676).copy(alpha = 0.2f)
+                    } else {
+                        Color(0xFFFFB300).copy(alpha = 0.2f)
+                    },
+                    startAngle = startAngle,
+                    sweepAngle = sweepAngle,
+                    useCenter = false,
+                    style = Stroke(width = strokeWidthVal + 2f, cap = StrokeCap.Round)
+                )
+            }
+
+            // LAYER 2: Real-Time formatted digits at center (BEHIND the sweeping needle/hand)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = timeText,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = if (isDarkTheme) Color.White.copy(alpha = 0.85f) else Color(0xFF121212).copy(alpha = 0.85f)
+                    )
+                    Text(
+                        text = centisText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                        modifier = Modifier.padding(bottom = 4.dp, start = 2.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isRunning) "RUNNING" else if (totalMs > 0) "PAUSED" else "READY",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (isRunning) Color(0xFF00E676) else if (totalMs > 0) Color(0xFFFFB300) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                    letterSpacing = 1.2.sp
+                )
+            }
+
+            // LAYER 3: Physical Sweeping Second Hand (Needle) & Pivot Hub (Drawn in foreground)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val radius = size.minDimension / 2f
+                val strokeWidthVal = 6f
+                val dialRadius = radius - strokeWidthVal
+
+                val handAngle = ((totalMs % 60000) / 60000f) * 360f - 90f
+                val angleInRadians = Math.toRadians(handAngle.toDouble())
+                val handLength = dialRadius - 16f
+
+                val endX = center.x + handLength * Math.cos(angleInRadians).toFloat()
+                val endY = center.y + handLength * Math.sin(angleInRadians).toFloat()
+
+                val needleColor = if (isRunning) Color(0xFFFF3D00) else Color(0xFFFF9100)
+
+                // Draw elegant main needle line pointing to current progression
+                drawLine(
+                    color = needleColor,
+                    start = center,
+                    end = Offset(endX, endY),
+                    strokeWidth = 2.5f,
+                    cap = StrokeCap.Round
+                )
+
+                // Draw central pivot base hub
+                drawCircle(
+                    color = needleColor,
+                    radius = 5f,
+                    center = center
+                )
+                drawCircle(
+                    color = if (isDarkTheme) Color.Black else Color.White,
+                    radius = 2f,
+                    center = center
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // Dynamic Symmetrical Controls Button Row
+        val isNeutral = totalMs == 0L
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            horizontalArrangement = if (isNeutral) Arrangement.Center else Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Left Button: LAP / RESET (Only shown when timer is active i.e., NOT neutral)
+            if (!isNeutral) {
+                val leftButtonBgColor = if (isRunning) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                } else {
+                    Color(0xFFFF5252).copy(alpha = 0.12f) // red tone for "Reset" when paused
+                }
+                val leftButtonContentColor = if (isRunning) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    Color(0xFFFF5252) // red text for Reset
+                }
+                val leftButtonBorderColor = leftButtonContentColor.copy(alpha = 0.4f)
+
+                Box(
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clip(CircleShape)
+                        .background(leftButtonBgColor)
+                        .border(1.5.dp, leftButtonBorderColor, CircleShape)
+                        .clickable {
+                            if (isRunning) {
+                                viewModel.addLap()
+                            } else {
+                                viewModel.resetStopwatch()
+                            }
+                        }
+                        .testTag("lap_reset_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = if (isRunning) "Lap" else "Reset",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.sp,
+                        color = leftButtonContentColor
+                    )
+                }
+            }
+
+            // Right Button: START (Play) / PAUSE
+            val rightButtonBgColor = if (isRunning) {
+                Color(0xFFFF5252).copy(alpha = 0.15f)
+            } else {
+                MaterialTheme.colorScheme.primaryContainer
+            }
+            val rightButtonContentColor = if (isRunning) {
+                Color(0xFFFF5252)
+            } else {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            }
+            val rightButtonBorderColor = if (isRunning) {
+                Color(0xFFFF5252).copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(76.dp)
+                    .clip(CircleShape)
+                    .background(rightButtonBgColor)
+                    .border(2.dp, rightButtonBorderColor, CircleShape)
+                    .clickable {
+                        if (isRunning) {
+                            viewModel.pauseStopwatch()
+                        } else {
+                            viewModel.startStopwatch()
+                        }
+                    }
+                    .testTag("start_pause_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isRunning) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = if (isRunning) "Pause stopwatch timer" else "Start stopwatch timer",
+                    tint = rightButtonContentColor,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+            thickness = 1.dp
+        )
+
+        // Continuous lap splits log screen list
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .testTag("laps_list"),
+            contentPadding = PaddingValues(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (laps.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 40.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Timer,
+                            contentDescription = "Empty stopwatch laps log",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "No Laps Logged",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                        )
+                        Text(
+                            text = "Log lap times dynamically during countdown tracking",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                        )
+                    }
+                }
+            } else {
+                val fastestNumber = if (laps.size >= 2) {
+                    laps.minByOrNull { it.lapTime }?.lapNumber
+                } else null
+                val slowestNumber = if (laps.size >= 2) {
+                    laps.maxByOrNull { it.lapTime }?.lapNumber
+                } else null
+
+                items(laps, key = { it.lapNumber }) { lap ->
+                    val isFastest = lap.lapNumber == fastestNumber
+                    val isSlowest = lap.lapNumber == slowestNumber
+
+                    val accentColor = when {
+                        isFastest -> Color(0xFF00E676)
+                        isSlowest -> Color(0xFFFF5252)
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+
+                    val cardBorderColor = when {
+                        isFastest -> Color(0xFF00E676).copy(alpha = 0.4f)
+                        isSlowest -> Color(0xFFFF5252).copy(alpha = 0.4f)
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)
+                    }
+
+                    val badgeBgColor = when {
+                        isFastest -> Color(0xFF00E676).copy(alpha = 0.12f)
+                        isSlowest -> Color(0xFFFF5252).copy(alpha = 0.12f)
+                        else -> Color.Transparent
+                    }
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("lap_item_card_${lap.lapNumber}"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            cardBorderColor
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                // Lap specific dynamic leading icon indicator (flag/timer)
+                                val leadingIconColor = when {
+                                    isFastest -> Color(0xFF00E676)
+                                    isSlowest -> Color(0xFFFF5252)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                }
+                                Icon(
+                                    imageVector = if (isFastest) Icons.Default.Flag else if (isSlowest) Icons.Default.Timer else Icons.Default.Flag,
+                                    contentDescription = "Lap Icon indicator",
+                                    tint = leadingIconColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = String.format(Locale.getDefault(), "Lap %02d", lap.lapNumber),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (isFastest) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "FASTEST",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 9.sp,
+                                        color = Color(0xFF00E676),
+                                        modifier = Modifier
+                                            .background(badgeBgColor, RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                                if (isSlowest) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "SLOWEST",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 9.sp,
+                                        color = Color(0xFFFF5252),
+                                        modifier = Modifier
+                                            .background(badgeBgColor, RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            Column(horizontalAlignment = Alignment.End) {
+                                val lapMin = (lap.lapTime / 60000)
+                                val lapSec = (lap.lapTime % 60000) / 1000
+                                val lapCs = (lap.lapTime % 1000) / 10
+                                val lapStr = String.format(Locale.getDefault(), "+%02d:%02d.%02d", lapMin, lapSec, lapCs)
+
+                                val cumMin = (lap.cumulativeTime / 60000)
+                                val cumSec = (lap.cumulativeTime % 60000) / 1000
+                                val cumCs = (lap.cumulativeTime % 1000) / 10
+                                val cumStr = String.format(Locale.getDefault(), "%02d:%02d.%02d", cumMin, cumSec, cumCs)
+
+                                Text(
+                                    text = lapStr,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontSize = 15.sp,
+                                    color = accentColor
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = cumStr,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
