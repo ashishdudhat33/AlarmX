@@ -1,0 +1,6 @@
+{
+  "name": "AlarmX",
+  "description": "AlarmX — Never Miss a Moment. A modern Android Alarm Clock application with AlarmManager, ringtone selection, custom themes, history, and customizable snooze.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
